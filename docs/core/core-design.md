@@ -8,11 +8,12 @@ El Core es una aplicación NestJS base de 15 módulos (9 esenciales y 6 opcional
 
 - **Aplicación base.** El Core no se publica como paquete: es el punto de partida de cada sistema. Sus módulos viven en `src/core/` y los de negocio de cada sistema en `src/modules/`, para que estén separados y se puedan traer mejoras del Core a un sistema ya creado.
 - **Lo oficial de NestJS primero.** Si NestJS tiene un paquete oficial para algo, se usa ese. Una librería de terceros solo entra cuando no hay paquete oficial y la documentación de Nest la recomienda.
-- **Módulos dinámicos.** Cada módulo configurable expone `forRoot()` y `forRootAsync()`, y se llama una sola vez, en el módulo raíz. Las opciones que salen de la configuración se construyen con `forRootAsync({ inject: [ConfigService], useFactory })`, nunca leyendo `process.env` en `forRoot({...})`.
+- **Módulos dinámicos.** Cada módulo configurable expone `forRoot()` y `forRootAsync()`, y se llama una sola vez, dentro de `CoreModule`. Las opciones que salen de la configuración se construyen con `forRootAsync({ inject: [ConfigService], useFactory })`, nunca leyendo `process.env` en `forRoot({...})`.
 - **Contratos, no implementaciones.** Donde un sistema puede necesitar otra implementación, el Core define una interfaz y un token de inyección (por ejemplo `USER_PROVIDER` o `SMS_PROVIDER`) y aporta la implementación por defecto.
 - **Sin lógica de negocio.** Si un módulo necesita entidades propias de un sistema (clientes, productos, sucursales), no pertenece al Core.
 - **Regla de entrada.** Un módulo entra al Core cuando al menos dos sistemas lo necesitan de la misma forma. Si solo envuelve un paquete sin agregar decisiones propias, todavía no se ganó su lugar.
-- **Esencial significa siempre presente.** Los esenciales se importan en todo sistema. Los opcionales se importan solo donde hacen falta y ningún esencial los requiere.
+- **Un solo punto de entrada.** El sistema importa `CoreModule.forRoot()` y nada más del Core. Los módulos del Core que ofrecen servicios al negocio (`RequestContext`, caché, almacenamiento, notificaciones, parámetros, auditoría) son globales: los módulos de negocio los inyectan sin importarlos, porque importar uno por su cuenta crearía otra instancia sin su configuración.
+- **Esencial significa siempre presente.** `CoreModule` registra los esenciales en todo sistema. Los opcionales se activan con su clave en `CoreModule.forRoot()` solo donde hacen falta, y ningún esencial los requiere.
 - **Nombres sin choques.** Un módulo del Core que se llamaría igual que el de un paquete oficial lleva el prefijo `Core` (`CoreConfigModule`, `CoreAuthorizationModule`, `CoreCacheModule`, `CoreStorageModule`), para no tener que renombrar imports.
 - **Un solo tenant.** Cada instalación sirve a una sola organización; no hay `tenantId` en el contexto ni en las tablas.
 
@@ -160,7 +161,7 @@ Guarda los datos de cada petición para que cualquier servicio, repositorio, el 
 
 ## 3. CoreHttpModule
 
-Infraestructura de cada petición HTTP: formato de errores y respuestas, validación, límite de peticiones y la configuración de la aplicación HTTP. Cada sistema importa `CoreHttpModule.forRoot()` en su `AppModule` y llama a `configureApp()` en su `main.ts` y en sus tests e2e.
+Infraestructura de cada petición HTTP: formato de errores y respuestas, validación, límite de peticiones y la configuración de la aplicación HTTP. `CoreModule` lo registra; cada sistema llama a `configureApp()` en su `main.ts` y en sus tests e2e.
 
 **Providers globales**
 
@@ -204,7 +205,7 @@ Reemplaza el logger por defecto de Nest por uno estructurado, con el mismo forma
 - Campos adicionales a ocultar.
 - Rutas excluidas del registro de peticiones (por defecto las de salud).
 
-**Qué no incluye:** el historial de cambios de negocio (AuditModule) ni las trazas de producción (`@nestjs/observe`, ver "Orden de registro").
+**Qué no incluye:** el historial de cambios de negocio (AuditModule) ni las trazas de producción (`@nestjs/observe`, ver "CoreModule y el módulo raíz").
 
 ## 5. DatabaseModule
 
@@ -423,6 +424,8 @@ Expone endpoints que indican si la aplicación está viva y lista para recibir t
 
 # Módulos opcionales
 
+Cada opcional se activa con su clave en `CoreModule.forRoot()` (por ejemplo `cache: {}`); sin la clave, no entra al grafo de módulos. Qué opcionales usa un sistema se decide en el código, no en `.env`, porque Nest arma la lista de módulos antes de que exista `ConfigService`; las credenciales y conexiones de cada uno sí salen de su namespace. Un opcional que aprovecha otro (Notifications con Jobs, Settings con Cache) lo inyecta con `@Optional()` y funciona sin él.
+
 ## 10. CoreCacheModule
 
 Guarda resultados costosos en Redis o en memoria para no recalcularlos en cada petición. Varios sistemas pueden compartir un mismo Redis sin pisarse gracias a los prefijos de clave.
@@ -441,7 +444,7 @@ Guarda resultados costosos en Redis o en memoria para no recalcularlos en cada p
 - Prefijo del sistema.
 - Tiempo de vida por defecto.
 
-**Cuándo importarlo:** cuando hay consultas repetidas y costosas, o cuando el sistema corre en varias instancias y CoreAuthorizationModule y SettingsModule necesitan una caché compartida.
+**Cuándo activarlo:** cuando hay consultas repetidas y costosas, o cuando el sistema corre en varias instancias y CoreAuthorizationModule y SettingsModule necesitan una caché compartida.
 
 **Qué no incluye:** colas de trabajo (JobsModule) ni los contadores del límite de peticiones (CoreHttpModule), aunque usen el mismo Redis.
 
@@ -465,7 +468,7 @@ Ejecuta trabajos fuera de la petición HTTP: tareas pesadas, diferidas o program
 - Reintentos y retención por defecto.
 - Zona horaria por defecto de las tareas programadas.
 
-**Cuándo importarlo:** envío de emails, generación de reportes o PDF, importaciones masivas, integraciones lentas, limpiezas periódicas.
+**Cuándo activarlo:** envío de emails, generación de reportes o PDF, importaciones masivas, integraciones lentas, limpiezas periódicas.
 
 **Qué no incluye:** la lógica de cada trabajo; los procesadores concretos los escribe cada sistema.
 
@@ -540,7 +543,7 @@ Registra el historial completo de cambios: quién hizo qué, cuándo y sobre qu�
 - Campos excluidos.
 - Tiempo de retención.
 
-**Cuándo importarlo:** sistemas administrativos, contables, de salud o regulados, o cuando se necesita responder "quién cambió esto y cuándo".
+**Cuándo activarlo:** sistemas administrativos, contables, de salud o regulados, o cuando se necesita responder "quién cambió esto y cuándo".
 
 **Qué no incluye:** los logs técnicos de la aplicación (LoggerModule).
 
@@ -564,7 +567,7 @@ Guarda en la base de datos los parámetros que se cambian sin volver a desplegar
 - Tiempo de caché.
 - Si se exponen los endpoints de administración.
 
-**Cuándo importarlo:** sistemas administrativos donde el cliente necesita ajustar datos o comportamiento sin depender del equipo de desarrollo.
+**Cuándo activarlo:** sistemas administrativos donde el cliente necesita ajustar datos o comportamiento sin depender del equipo de desarrollo.
 
 **Qué no incluye:** secretos ni datos de conexión (CoreConfigModule), ni catálogos de negocio grandes con su propia lógica, que merecen su propio módulo en el sistema.
 
@@ -582,6 +585,9 @@ Guarda en la base de datos los parámetros que se cambian sin volver a desplegar
 ```
 src/
   core/
+    core.module.ts      # CoreModule: el único módulo del Core que importa el sistema
+    core.options.ts     # CoreOptions: opciones de los esenciales y claves de los opcionales
+    observe.ts          # createObserveModule(), compartido por CoreModule y main.ts
     shared/             # carpeta sin módulo: código puro
       dto/
       errors/
@@ -601,54 +607,91 @@ src/
     auth/
     authorization/      # CoreAuthorizationModule
     health/
-    cache/              # CoreCacheModule
-    jobs/
-    notifications/
-    storage/            # CoreStorageModule
-    audit/
-    settings/
+    cache/              # CoreCacheModule (opcional)
+    jobs/               # opcional
+    notifications/      # opcional
+    storage/            # CoreStorageModule (opcional)
+    audit/              # opcional
+    settings/           # opcional
   database/
     data-source.ts      # DataSource para el CLI de TypeORM
     migrations/         # migraciones del sistema
-  modules/              # módulos de negocio de cada sistema
-  observe.ts            # createObserveModule()
-  app.module.ts
+  modules/              # módulos de negocio del sistema, uno por funcionalidad
+    clientes/
+    facturas/
+    catalogo/           # cuando crecen, agrupados por dominio
+      productos/
+      categorias/
+  app.module.ts         # CoreModule + módulos de negocio
   main.ts
 test/                   # pruebas e2e
 docker-compose.yml      # PostgreSQL y Redis para desarrollo y e2e
 .env.example
 ```
 
-## Orden de registro en el módulo raíz
+## CoreModule y el módulo raíz
 
-`ObserveModule` va primero, para registrar todo lo demás (y antes que `BullModule`, para reportar los trabajos que siguen corriendo al apagar). Después, los esenciales en este orden, porque cada uno usa lo que registran los anteriores, y los opcionales. El orden de importación fija el de los guards globales: límite de peticiones (CoreHttp), autenticación (Auth) y autorización (CoreAuthorization). `@nestjs/authorization` se niega a arrancar si su guard queda antes que el de autenticación. El límite va primero a propósito, para contar también los intentos fallidos; por eso cuenta por IP y por cuenta, no por usuario autenticado.
+El `AppModule` de cada sistema tiene dos partes: el Core configurado con `CoreModule.forRoot()` y los módulos de negocio, importados directamente. No hay un módulo agregador para el negocio: ahí el orden no importa y no hay configuración común; cuando los módulos crecen se agrupan por dominio.
 
 ```ts
+// src/app.module.ts
 @Module({
   imports: [
-    ObserveModule.forRootAsync({
-      /* enabled solo en producción; http.ignore: rutas de salud */
+    CoreModule.forRoot({
+      config: [facturacionConfig],
+      logger: { redact: ['rut'] },
+      users: { loginField: 'email' },
+      authorization: { roles: ROLES_INICIALES },
+      // Opcionales: presentes = activos
+      cache: {},
+      jobs: {},
     }),
-    CoreConfigModule.forRoot({ load: [miSistemaConfig] }),
-    RequestContextModule.forRoot(),
-    CoreHttpModule.forRoot(),
-    LoggerModule.forRoot({ redact: ['rut'] }),
-    DatabaseModule.forRoot(),
-    EventEmitterModule.forRoot(),
-    UsersModule.forRoot({ loginField: 'email' }),
-    AuthModule.forRoot(),
-    CoreAuthorizationModule.forRoot({ roles: ROLES_INICIALES }),
-    HealthModule.forRoot(),
-    // Opcionales, solo si el sistema los necesita
-    CoreCacheModule.forRoot(),
-    JobsModule.forRoot(),
-    // Módulos de negocio del sistema
+    ClientesModule,
+    FacturasModule,
   ],
 })
 export class AppModule {}
 ```
 
-Cada módulo lee por defecto su namespace de configuración; `forRootAsync()` permite construir las opciones con `useFactory` cuando el sistema necesita otra cosa.
+`CoreModule` registra los módulos en un orden fijo que ningún sistema puede alterar:
+
+1. `ObserveModule`, primero para registrar todo lo demás y antes que `BullModule`, para reportar los trabajos que siguen corriendo al apagar.
+2. Los esenciales: CoreConfig, RequestContext, CoreHttp, Logger, Database, `EventEmitterModule`, Users, Auth, CoreAuthorization y Health. Cada uno usa lo que registran los anteriores.
+3. Los opcionales cuya clave está presente.
+
+El orden de importación fija el de los guards globales: límite de peticiones (CoreHttp), autenticación (Auth) y autorización (CoreAuthorization). `@nestjs/authorization` se niega a arrancar si su guard queda antes que el de autenticación. El límite va primero a propósito, para contar también los intentos fallidos; por eso cuenta por IP y por cuenta, no por usuario autenticado.
+
+```ts
+// src/core/core.module.ts (resumido)
+@Module({})
+export class CoreModule {
+  static forRoot(options: CoreOptions): DynamicModule {
+    return {
+      module: CoreModule,
+      imports: [
+        ObserveModule.forRootAsync(
+          /* enabled solo en producción; http.ignore: rutas de salud */
+        ),
+        CoreConfigModule.forRoot({ load: options.config }),
+        RequestContextModule.forRoot(),
+        CoreHttpModule.forRoot(options.http),
+        LoggerModule.forRoot(options.logger),
+        DatabaseModule.forRoot(),
+        EventEmitterModule.forRoot(),
+        UsersModule.forRoot(options.users),
+        AuthModule.forRoot(options.auth),
+        CoreAuthorizationModule.forRoot(options.authorization),
+        HealthModule.forRoot(options.health),
+        ...(options.cache ? [CoreCacheModule.forRoot(options.cache)] : []),
+        ...(options.jobs ? [JobsModule.forRoot(options.jobs)] : []),
+        // notifications, storage, audit y settings igual
+      ],
+    };
+  }
+}
+```
+
+Cada módulo lee por defecto su namespace de configuración; las opciones de `CoreModule.forRoot()` son solo las decisiones de código del sistema (roles, campo de login, campos a ocultar, qué opcionales usa).
 
 Y en `main.ts`, la configuración que no son providers:
 
@@ -673,7 +716,7 @@ Observe no envía nada hasta vincular el proyecto con `npx @nestjs/observe link`
 
 ## Desarrollo y versionado
 
-- Los módulos se desarrollan en el orden de dependencias: `shared/`, CoreConfig, RequestContext, CoreHttp, Logger, Database, Users, Auth, CoreAuthorization, Health y después los opcionales.
+- Los módulos se desarrollan en el orden de dependencias: `shared/`, CoreConfig, RequestContext, CoreHttp, Logger, Database, Users, Auth, CoreAuthorization, Health y después los opcionales. `CoreModule` se crea con el primer módulo y suma cada uno al terminarlo.
 - Antes de implementar un módulo, su sección de este documento debe estar completa (contenido, tablas, endpoints, configuración). Lo que falte se resuelve y se escribe aquí antes de programar.
 - El proyecto base sigue versionado semántico con etiquetas de git y un `CHANGELOG.md` que explica qué cambia en cada versión y cómo llevarlo a un sistema existente.
 - Cada sistema nuevo se crea a partir de la última versión del Core y puede traer mejoras posteriores desde su repositorio.
