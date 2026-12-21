@@ -1,47 +1,48 @@
-# Core NestJS base: módulos esenciales y opcionales
+# Core NestJS base: módulos
 
 20 dic 2026 · @Eddy Mamani Bautista
 
-El Core es una aplicación NestJS base de 15 módulos (9 esenciales y 6 opcionales) que resuelve una sola vez lo que todo sistema necesita: configuración, contexto de petición, logs, base de datos, cuentas, autenticación, permisos y salud. Cada sistema nuevo parte de este proyecto y solo escribe su lógica de negocio.
+El Core es una aplicación NestJS base de 14 módulos que resuelve una sola vez lo que todo sistema necesita: configuración, contexto de petición, logs, base de datos, caché, cuentas, autenticación, permisos, trabajos en segundo plano, email, archivos, auditoría y salud. Cada sistema nuevo parte de este proyecto y solo escribe su lógica de negocio.
 
 ## Principios de diseño
 
 - **Aplicación base.** El Core no se publica como paquete: es el punto de partida de cada sistema. Sus módulos viven en `src/core/` y los de negocio de cada sistema en `src/modules/`, para que estén separados y se puedan traer mejoras del Core a un sistema ya creado.
 - **Lo oficial de NestJS primero.** Si NestJS tiene un paquete oficial para algo, se usa ese. Una librería de terceros solo entra cuando no hay paquete oficial y la documentación de Nest la recomienda.
+- **Todo módulo del Core es esencial.** No hay módulos opcionales: los 14 están siempre presentes, registrados por `CoreModule` en un orden fijo. Si un sistema de verdad no necesita uno, lo quita de su `CoreModule` como una excepción explícita de ese sistema, no como un mecanismo del Core.
+- **Un solo punto de entrada.** El sistema importa `CoreModule.forRoot()` y nada más del Core. Los módulos del Core que ofrecen servicios al negocio (`RequestContext`, caché, colas, notificaciones, almacenamiento, auditoría) son globales: los módulos de negocio los inyectan sin importarlos, porque importar uno por su cuenta crearía otra instancia sin su configuración.
 - **Módulos dinámicos.** Cada módulo configurable expone `forRoot()` y `forRootAsync()`, y se llama una sola vez, dentro de `CoreModule`. Las opciones que salen de la configuración se construyen con `forRootAsync({ inject: [ConfigService], useFactory })`, nunca leyendo `process.env` en `forRoot({...})`.
-- **Contratos, no implementaciones.** Donde un sistema puede necesitar otra implementación, el Core define una interfaz y un token de inyección (por ejemplo `USER_PROVIDER` o `SMS_PROVIDER`) y aporta la implementación por defecto.
+- **Dependencias fijas.** Un módulo que usa otro lo inyecta siempre; no hay ramas "si está presente". Lo que un módulo no necesita saber de otro viaja por eventos internos.
+- **Contratos, no implementaciones.** Donde un sistema puede necesitar otra implementación, el Core define una interfaz y un token de inyección (por ejemplo `USER_PROVIDER`) y aporta la implementación por defecto.
 - **Sin lógica de negocio.** Si un módulo necesita entidades propias de un sistema (clientes, productos, sucursales), no pertenece al Core.
 - **Regla de entrada.** Un módulo entra al Core cuando al menos dos sistemas lo necesitan de la misma forma. Si solo envuelve un paquete sin agregar decisiones propias, todavía no se ganó su lugar.
-- **Un solo punto de entrada.** El sistema importa `CoreModule.forRoot()` y nada más del Core. Los módulos del Core que ofrecen servicios al negocio (`RequestContext`, caché, almacenamiento, notificaciones, parámetros, auditoría) son globales: los módulos de negocio los inyectan sin importarlos, porque importar uno por su cuenta crearía otra instancia sin su configuración.
-- **Esencial significa siempre presente.** `CoreModule` registra los esenciales en todo sistema. Los opcionales se activan con su clave en `CoreModule.forRoot()` solo donde hacen falta, y ningún esencial los requiere.
-- **Nombres sin choques.** Un módulo del Core que se llamaría igual que el de un paquete oficial lleva el prefijo `Core` (`CoreConfigModule`, `CoreAuthorizationModule`, `CoreCacheModule`, `CoreStorageModule`), para no tener que renombrar imports.
+- **Nombres sin choques.** Un módulo del Core que se llamaría igual que el de un paquete oficial lleva el prefijo `Core` (`CoreConfigModule`, `CoreCacheModule`, `CoreAuthorizationModule`, `CoreStorageModule`), para no tener que renombrar imports.
 - **Un solo tenant.** Cada instalación sirve a una sola organización; no hay `tenantId` en el contexto ni en las tablas.
 
 ## Stack
 
-NestJS 12, TypeScript, ESM (imports relativos terminados en `.js`), Vitest y PostgreSQL.
+NestJS 12, TypeScript, ESM (imports relativos terminados en `.js`), Vitest, PostgreSQL y Redis. Todo sistema necesita PostgreSQL y Redis; en desarrollo y en las pruebas e2e los levanta `docker-compose.yml`, junto con Mailpit para el correo.
 
-| Necesidad                                | Paquete                                                                                                          |
-| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Servidor HTTP                            | `@nestjs/platform-express` (las subidas de archivos usan su `FileInterceptor`)                                   |
-| Configuración                            | `@nestjs/config` con esquemas `zod`                                                                              |
-| Validación de peticiones                 | `zod` con `StandardSchemaValidationPipe` (`@Body({ schema })`, `@Query({ schema })`, `@Param('id', { schema })`) |
-| Contexto de petición y transacciones     | `nestjs-cls`, `@nestjs-cls/transactional` y su adaptador de TypeORM                                              |
-| Logs                                     | `ConsoleLogger` de `@nestjs/common` (JSON y ocultación de campos)                                                |
-| Trazas, errores y métricas en producción | `@nestjs/observe`                                                                                                |
-| Base de datos                            | `typeorm` 1.x, `@nestjs/typeorm` 12, `pg`                                                                        |
-| Autenticación, contraseñas y tokens      | `@nestjs/authentication`                                                                                         |
-| Autorización                             | `@nestjs/authorization`                                                                                          |
-| Límite de peticiones                     | `@nestjs/throttler`; con varias instancias, `@nest-lab/throttler-storage-redis` (la que enlaza la doc de Nest)   |
-| Documentación OpenAPI                    | `@nestjs/swagger`                                                                                                |
-| Cabeceras de seguridad                   | `helmet`                                                                                                         |
-| Eventos internos                         | `@nestjs/event-emitter`                                                                                          |
-| Salud                                    | `@nestjs/terminus`                                                                                               |
-| Caché                                    | `@nestjs/cache-manager`, `cache-manager`, `@keyv/redis`                                                          |
-| Colas y tareas programadas               | `@nestjs/bullmq`, `bullmq`, `@nestjs/schedule`                                                                   |
-| Bloqueos distribuidos                    | `@nestjs/locks`                                                                                                  |
-| Email                                    | `@nestjs/mail`                                                                                                   |
-| Archivos                                 | `@nestjs/storage`                                                                                                |
+| Necesidad                                | Paquete                                                                                                            |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Servidor HTTP                            | `@nestjs/platform-express` (las subidas de archivos usan su `FileInterceptor`)                                     |
+| Configuración                            | `@nestjs/config` con esquemas `zod`                                                                                |
+| Validación de peticiones                 | `zod` con `StandardSchemaValidationPipe` (`@Body({ schema })`, `@Query({ schema })`, `@Param('id', { schema })`)   |
+| Contexto de petición y transacciones     | `nestjs-cls`, `@nestjs-cls/transactional` y su adaptador de TypeORM                                                |
+| Logs                                     | `ConsoleLogger` de `@nestjs/common` (JSON y ocultación de campos)                                                  |
+| Trazas, errores y métricas en producción | `@nestjs/observe`                                                                                                  |
+| Base de datos                            | `typeorm` 1.x, `@nestjs/typeorm` 12, `pg`                                                                          |
+| Caché                                    | `@nestjs/cache-manager`, `cache-manager`, `@keyv/redis`                                                            |
+| Autenticación, contraseñas y tokens      | `@nestjs/authentication`                                                                                           |
+| Autorización                             | `@nestjs/authorization`                                                                                            |
+| Límite de peticiones                     | `@nestjs/throttler` con `@nest-lab/throttler-storage-redis` (el almacenamiento en Redis que enlaza la doc de Nest) |
+| Documentación OpenAPI                    | `@nestjs/swagger`                                                                                                  |
+| Cabeceras de seguridad                   | `helmet`                                                                                                           |
+| Eventos internos                         | `@nestjs/event-emitter`                                                                                            |
+| Colas y tareas programadas               | `@nestjs/bullmq`, `bullmq`, `@nestjs/schedule`                                                                     |
+| Bloqueos distribuidos                    | `@nestjs/locks`                                                                                                    |
+| Email                                    | `@nestjs/mail`                                                                                                     |
+| Archivos                                 | `@nestjs/storage`                                                                                                  |
+| Salud                                    | `@nestjs/terminus`                                                                                                 |
 
 ## Convenciones de la API
 
@@ -86,23 +87,24 @@ NestJS 12, TypeScript, ESM (imports relativos terminados en `.js`), Vitest y Pos
 
 ## Resumen de módulos
 
-| Módulo                  | Tipo     | Responsabilidad                                            | Depende de                     |
-| ----------------------- | -------- | ---------------------------------------------------------- | ------------------------------ |
-| CoreConfigModule        | Esencial | Variables de entorno validadas y tipadas                   | —                              |
-| RequestContextModule    | Esencial | Contexto por petición y request ID                         | —                              |
-| CoreHttpModule          | Esencial | Errores, respuestas, validación y límite de peticiones     | CoreConfig, RequestContext     |
-| LoggerModule            | Esencial | Logs estructurados con request ID                          | CoreConfig, RequestContext     |
-| DatabaseModule          | Esencial | Conexión, entidad base, transacciones, migraciones         | CoreConfig, RequestContext     |
-| UsersModule             | Esencial | Cuentas: credenciales, estado, verificación y recuperación | Database                       |
-| AuthModule              | Esencial | Autenticación con JWT y refresh tokens                     | CoreConfig, Database, Users    |
-| CoreAuthorizationModule | Esencial | Roles y permisos                                           | Database, Auth                 |
-| HealthModule            | Esencial | Liveness y readiness                                       | Database                       |
-| CoreCacheModule         | Opcional | Caché en Redis o memoria                                   | CoreConfig                     |
-| JobsModule              | Opcional | Colas y tareas programadas                                 | CoreConfig, RequestContext     |
-| NotificationsModule     | Opcional | Email, SMS y push con plantillas                           | CoreConfig, Jobs (recomendado) |
-| CoreStorageModule       | Opcional | Archivos en disco o nube                                   | CoreConfig, Database           |
-| AuditModule             | Opcional | Historial completo de cambios                              | Database, RequestContext       |
-| SettingsModule          | Opcional | Parámetros del sistema en base de datos                    | Database, Cache (recomendado)  |
+El número es el orden de desarrollo y también el orden en que `CoreModule` los registra: cada módulo solo depende de los anteriores.
+
+| #   | Módulo                  | Responsabilidad                                            | Depende de                             |
+| --- | ----------------------- | ---------------------------------------------------------- | -------------------------------------- |
+| 1   | CoreConfigModule        | Variables de entorno validadas y tipadas                   | —                                      |
+| 2   | RequestContextModule    | Contexto por petición y request ID                         | —                                      |
+| 3   | CoreHttpModule          | Errores, respuestas, validación y límite de peticiones     | CoreConfig, RequestContext             |
+| 4   | LoggerModule            | Logs estructurados con request ID                          | CoreConfig, RequestContext             |
+| 5   | DatabaseModule          | Conexión, entidad base, transacciones, migraciones         | CoreConfig, RequestContext             |
+| 6   | CoreCacheModule         | Caché en Redis                                             | CoreConfig                             |
+| 7   | UsersModule             | Cuentas: credenciales, estado, verificación y recuperación | Database                               |
+| 8   | AuthModule              | Autenticación con JWT y refresh tokens                     | CoreConfig, Database, Users            |
+| 9   | CoreAuthorizationModule | Roles y permisos                                           | Database, CoreCache, Auth              |
+| 10  | JobsModule              | Colas y tareas programadas                                 | CoreConfig, RequestContext             |
+| 11  | NotificationsModule     | Email con plantillas                                       | CoreConfig, Jobs, Users (eventos)      |
+| 12  | CoreStorageModule       | Archivos en disco o nube                                   | CoreConfig, Database                   |
+| 13  | AuditModule             | Historial completo de cambios                              | Database, RequestContext, Jobs         |
+| 14  | HealthModule            | Liveness y readiness                                       | Database, CoreCache, Jobs, CoreStorage |
 
 Los decoradores de permisos (`@Permissions()`, `@RequirePermissions()`) son metadatos que lee el guard global de CoreAuthorizationModule: usarlos en un controlador no obliga a importar ese módulo, así que no figura como dependencia.
 
@@ -117,7 +119,7 @@ El código puro que no se inyecta vive en `src/core/shared/`, no depende de ning
 
 No existe un `SharedModule` ni un `CommonModule`: lo que no se inyecta va aquí y lo que tiene dependencias va en un módulo pequeño con un propósito.
 
-# Módulos esenciales
+# Módulos
 
 ## 1. CoreConfigModule
 
@@ -127,24 +129,25 @@ Carga y valida la configuración al arrancar: si falta una variable o es inváli
 
 - `ConfigModule` de `@nestjs/config`, global, con carga de `.env.<NODE_ENV>.local`, `.env.<NODE_ENV>`, `.env.local` y `.env`, en ese orden de prioridad. Las variables del entorno real ganan siempre.
 - Validación con Zod al iniciar, que también convierte tipos (`z.coerce.number()`, `z.stringbool()` para booleanos, listas separadas por comas).
-- Configuración agrupada en namespaces con `registerAs`, cada uno con su esquema y su tipo exportado, inyectado tipado (`@Inject(databaseConfig.KEY) config: ConfigType<typeof databaseConfig>`). Este módulo define solo el namespace `app`; cada módulo del Core declara el suyo (`database`, `auth`, `throttle`…) en su carpeta, y cada sistema añade los propios con `load`. Todos se validan juntos al arrancar.
+- Configuración agrupada en namespaces con `registerAs`, cada uno con su esquema y su tipo exportado, inyectado tipado (`@Inject(databaseConfig.KEY) config: ConfigType<typeof databaseConfig>`). Este módulo define los namespaces compartidos `app` y `redis`; cada módulo del Core declara el suyo (`database`, `auth`, `throttle`…) en su carpeta, y cada sistema añade los propios con `load`. Todos se validan juntos al arrancar.
 - Un `.env.example` con todas las variables documentadas.
 
-**Variables del namespace `app`**
+**Variables de los namespaces `app` y `redis`**
 
-| Variable          | Por defecto                                      |
-| ----------------- | ------------------------------------------------ |
-| `NODE_ENV`        | `development`                                    |
-| `PORT`            | `3000`                                           |
-| `APP_NAME`        | `core`                                           |
-| `CORS_ORIGINS`    | vacío (sin CORS)                                 |
-| `TRUST_PROXY`     | `0` (número de proxies delante de la aplicación) |
-| `SWAGGER_ENABLED` | `true` fuera de producción                       |
-| `LOG_LEVEL`       | `debug` en desarrollo, `log` en producción       |
+| Variable          | Namespace | Por defecto                                      |
+| ----------------- | --------- | ------------------------------------------------ |
+| `NODE_ENV`        | app       | `development`                                    |
+| `PORT`            | app       | `3000`                                           |
+| `APP_NAME`        | app       | `core` (también prefijo de las claves en Redis)  |
+| `CORS_ORIGINS`    | app       | vacío (sin CORS)                                 |
+| `TRUST_PROXY`     | app       | `0` (número de proxies delante de la aplicación) |
+| `SWAGGER_ENABLED` | app       | `true` fuera de producción                       |
+| `LOG_LEVEL`       | app       | `debug` en desarrollo, `log` en producción       |
+| `REDIS_URL`       | redis     | obligatorio; lo usan caché, límite y colas       |
 
 `NODE_ENV=production` es obligatorio en producción: además de los valores por defecto, `@nestjs/authentication` se niega a arrancar con stores en memoria.
 
-**Qué no incluye:** parámetros que el usuario final cambia desde la aplicación (SettingsModule) ni secretos escritos en el código o en un `.env` versionado.
+**Qué no incluye:** parámetros que el usuario final cambia desde la aplicación ni secretos escritos en el código o en un `.env` versionado.
 
 ## 2. RequestContextModule
 
@@ -161,7 +164,7 @@ Guarda los datos de cada petición para que cualquier servicio, repositorio, el 
 
 ## 3. CoreHttpModule
 
-Infraestructura de cada petición HTTP: formato de errores y respuestas, validación, límite de peticiones y la configuración de la aplicación HTTP. `CoreModule` lo registra; cada sistema llama a `configureApp()` en su `main.ts` y en sus tests e2e.
+Infraestructura de cada petición HTTP: formato de errores y respuestas, validación, límite de peticiones y la configuración de la aplicación HTTP. Cada sistema llama a `configureApp()` en su `main.ts` y en sus tests e2e.
 
 **Providers globales**
 
@@ -170,7 +173,7 @@ Se registran con `APP_FILTER`, `APP_INTERCEPTOR`, `APP_PIPE` y `APP_GUARD` dentr
 - Filtro global de excepciones con el formato de error de la API. Traduce los errores de `shared/errors`, las `HttpException` de Nest (incluidas las de los guards de autenticación, autorización y límite, conservando `WWW-Authenticate` y `Retry-After`), los errores de validación y las violaciones de unicidad. Los errores 500 se registran una vez, con su stack; al cliente solo llega `INTERNAL_ERROR`.
 - Interceptor que envuelve las respuestas exitosas en `{ data }`, o en `{ data, meta }` cuando el handler devuelve un resultado paginado. No toca las rutas marcadas con `@RawResponse()` (descargas, streams), las `@Sse()` ni las de salud.
 - `StandardSchemaValidationPipe` global. Los esquemas de entrada son estrictos (`z.strictObject`), así que una propiedad desconocida es un 400.
-- Límite de peticiones con `@nestjs/throttler`: un límite general por IP y otro por cuenta (`account`, por defecto 5 cada 15 minutos por email e IP) que se aplica con un decorador a login, registro y recuperación de contraseña, según la receta "Rate-limit sign-in" de la documentación de `@nestjs/authentication`. El guard se registra como `ThrottlerGuard` más `{ provide: APP_GUARD, useExisting: ThrottlerGuard }`, para que los tests puedan reemplazarlo. Con varias instancias, los contadores van a Redis.
+- Límite de peticiones con `@nestjs/throttler` y contadores en Redis, compartidos entre instancias: un límite general por IP y otro por cuenta (`account`, por defecto 5 cada 15 minutos por email e IP) que se aplica con un decorador a login, registro y recuperación de contraseña, según la receta "Rate-limit sign-in" de la documentación de `@nestjs/authentication`. El guard se registra como `ThrottlerGuard` más `{ provide: APP_GUARD, useExisting: ThrottlerGuard }`, para que los tests puedan reemplazarlo.
 
 **Función configureApp()**
 
@@ -178,10 +181,9 @@ Lo que se configura sobre la aplicación y no son providers: `helmet`; CORS con 
 
 **Configuración que recibe**
 
-| Variable                         | Namespace | Por defecto                   |
-| -------------------------------- | --------- | ----------------------------- |
-| `THROTTLE_TTL`, `THROTTLE_LIMIT` | throttle  | `60000` ms, `100`             |
-| `THROTTLE_REDIS_URL`             | throttle  | vacío (contadores en memoria) |
+| Variable                         | Namespace | Por defecto       |
+| -------------------------------- | --------- | ----------------- |
+| `THROTTLE_TTL`, `THROTTLE_LIMIT` | throttle  | `60000` ms, `100` |
 
 - En `forRoot`: límites general y por cuenta.
 - En `configureApp`: Swagger y su ruta, prefijo y versión por defecto (desde el namespace `app`).
@@ -222,7 +224,7 @@ TypeORM se eligió por su borrado lógico y la herencia de entidades sobre Postg
   - actualización con un solo `UPDATE ... WHERE` que comprueba `affected`, nunca leer y luego `save()` (que reinserta una fila borrada en paralelo);
   - borrado lógico y restauración;
   - relleno de `createdBy` y `updatedBy` con el usuario del contexto (sin usuario, `null`);
-  - emisión síncrona de `database.changed` (`create`, `update`, `delete`, `restore`, con valores anteriores y nuevos) para que otro módulo, como AuditModule, escriba dentro de la misma transacción.
+  - emisión síncrona de `database.changed` (`create`, `update`, `delete`, `restore`, con valores anteriores y nuevos) para que AuditModule escriba dentro de la misma transacción.
 - Transacciones con `@Transactional()` de `@nestjs-cls/transactional`: la transacción se propaga por el contexto, así que los repositorios llamados dentro participan sin recibir el `EntityManager`. Dentro de una transacción no se espera una llamada HTTP ni una cola.
 - Nombres de tablas y columnas en `snake_case` con una `NamingStrategy` del Core; tablas en plural (`users`, `role_permissions`).
 - Una columna única en una tabla con borrado lógico usa un índice único parcial (`WHERE deleted_at IS NULL`), para que un registro borrado no bloquee el valor.
@@ -252,7 +254,26 @@ export abstract class CoreEntity {
 
 **Qué no incluye:** entidades de negocio ni el historial de cambios (AuditModule).
 
-## 6. UsersModule
+## 6. CoreCacheModule
+
+Guarda resultados costosos en Redis para no recalcularlos en cada petición, y comparte entre instancias los datos que otros módulos del Core necesitan tener al día, como los permisos. Varios sistemas pueden compartir un mismo Redis sin pisarse gracias al prefijo de clave.
+
+**Contenido**
+
+- `CacheModule` de `@nestjs/cache-manager` sobre Redis (`@keyv/redis`). Las pruebas unitarias pueden usar el motor en memoria.
+- `CacheService` con prefijo automático por sistema (`APP_NAME`, por ejemplo `facturacion:users:123`).
+- Decorador para cachear respuestas de rutas `GET` con un tiempo de vida definido. No se usa en rutas cuya respuesta depende del usuario o de sus permisos, porque `CacheInterceptor` usa la URL como clave.
+- Invalidación por clave y por grupo. `cache-manager` solo borra por clave, así que la invalidación por grupo (por ejemplo, todas las claves `users:*`) es propia del Core: un número de versión por grupo dentro de la clave, que se incrementa para invalidar.
+- Indicador de salud de Redis.
+
+**Configuración que recibe**
+
+- Motor (`redis` por defecto, `memory` para pruebas); la conexión sale del namespace `redis`.
+- Tiempo de vida por defecto.
+
+**Qué no incluye:** colas de trabajo (JobsModule) ni los contadores del límite de peticiones (CoreHttpModule), aunque usen el mismo Redis.
+
+## 7. UsersModule
 
 Gestiona la cuenta de usuario: credenciales, estado y ciclo de vida. Solo guarda los datos de identidad; los datos de negocio de la persona (perfil, empresa, sucursal) pertenecen a cada sistema.
 
@@ -263,7 +284,7 @@ Gestiona la cuenta de usuario: credenciales, estado y ciclo de vida. Solo guarda
 - Verificación de email y recuperación de contraseña con `EmailVerificationService` y `PasswordResetService` de `@nestjs/authentication`, que generan los tokens, guardan solo su hash, los vencen y los invalidan al usarlos. UsersModule implementa sus handlers (`EmailVerificationHandler`, `PasswordResetHandler`): buscar al usuario, marcarlo verificado, actualizar la contraseña (subiendo `token_version`) y "enviar", que emite un evento con el enlace.
 - Bloqueo temporal tras varios intentos fallidos (por defecto 5 intentos, 15 minutos), desactivado por defecto: el límite por cuenta de CoreHttpModule ya frena la fuerza bruta, y el bloqueo permite que un tercero bloquee cuentas ajenas. Un login correcto reinicia el contador.
 - Implementación por defecto del contrato `UserProvider` (`shared/contracts`) que usa AuthModule.
-- Eventos de ciclo de vida con `@nestjs/event-emitter`: `users.created`, `users.email-verification-requested`, `users.email-verified`, `users.password-reset-requested`, `users.password-changed`, `users.locked`. Los que requieren un email llevan el enlace para que quien escuche lo envíe; el enlace no se registra en los logs. Los nombres y los tipos de los eventos se exportan desde el módulo.
+- Eventos de ciclo de vida con `@nestjs/event-emitter`: `users.created`, `users.email-verification-requested`, `users.email-verified`, `users.password-reset-requested`, `users.password-changed`, `users.locked`. Los que requieren un email llevan el enlace para que NotificationsModule lo envíe; el enlace no se registra en los logs. Los nombres y los tipos de los eventos se exportan desde el módulo.
 
 **Tablas**
 
@@ -296,9 +317,9 @@ Gestiona la cuenta de usuario: credenciales, estado y ciclo de vida. Solo guarda
 - Duración de los enlaces de verificación (por defecto 24 h) y de recuperación (por defecto 1 h), y las URLs del frontend a las que apuntan.
 - Si el registro público está permitido (por defecto no) y si se exige verificar el email para iniciar sesión.
 
-**Qué no incluye:** perfiles, datos personales extendidos ni datos de negocio. El envío de emails lo hace NotificationsModule (o el propio sistema) al escuchar los eventos del módulo. Si se usa un proveedor externo de identidad (Keycloak, Auth0), este módulo no se usa.
+**Qué no incluye:** perfiles, datos personales extendidos ni datos de negocio, ni el envío de los emails (NotificationsModule, al escuchar los eventos). Si se usa un proveedor externo de identidad (Keycloak, Auth0), este módulo no se usa.
 
-## 7. AuthModule
+## 8. AuthModule
 
 Verifica quién hace cada petición: emite y valida los tokens y deja al usuario autenticado en `AuthenticationContext`. Configura `@nestjs/authentication` y le aporta los providers y stores del Core.
 
@@ -312,7 +333,7 @@ Verifica quién hace cada petición: emite y valida los tokens y deja al usuario
 - Stores en PostgreSQL registrados con `AuthenticationStorage.registerSource({ refreshTokens, emailTokens })`: `RefreshTokenStore` (tabla `refresh_tokens`) y `EmailTokenStore` (tabla `email_tokens`, que usan la verificación de email y la recuperación de contraseña).
 - API keys para integraciones entre sistemas con `ApiKeyProvider` (tabla `api_keys`, claves guardadas como SHA-256), desactivadas por defecto. Su gestión (crear, listar, revocar) queda pendiente de definir antes de activarlas.
 - Se usan tal cual los decoradores del paquete (`@Public()`, `@CurrentUser()`) y, en servicios, `AuthenticationContext`; el Core no los reimplementa.
-- Auditoría de seguridad: los eventos de `AuthenticationEvents` (`sign-in`, `refresh-token-reused`…) se registran en el log, y en AuditModule si está presente. Un `refresh-token-reused` se registra como `warn`.
+- Los eventos de `AuthenticationEvents` (`sign-in`, `refresh-token-reused`…) se registran en el log; un `refresh-token-reused` como `warn`. AuditModule los escucha para el historial.
 
 **Tablas**
 
@@ -354,7 +375,7 @@ export interface UserProvider {
 
 **Qué no incluye:** decidir qué puede hacer el usuario (CoreAuthorizationModule) ni gestionar la cuenta (UsersModule). Si se usa un proveedor externo de identidad, este módulo queda reducido a validar sus tokens con un `AuthenticationProvider` propio.
 
-## 8. CoreAuthorizationModule
+## 9. CoreAuthorizationModule
 
 Decide qué puede hacer el usuario ya autenticado. Usa control de acceso por roles y permisos (RBAC) sobre `@nestjs/authorization`; el permiso que exige cada endpoint se deduce de su ruta y su método HTTP.
 
@@ -370,7 +391,7 @@ Decide qué puede hacer el usuario ya autenticado. Usa control de acceso por rol
 - Convención para deducir el permiso: el recurso es el último segmento estático de la ruta de `@Controller()`, y la acción sale del método HTTP: `GET` → `leer`, `POST` → `crear`, `PATCH`/`PUT` → `editar`, `DELETE` → `eliminar`. Por ejemplo, `POST /facturas` exige `facturas:crear` y `GET /clientes/:id/facturas` exige `facturas:leer`. Si la ruta del método tiene un segmento estático propio (por ejemplo `POST /facturas/:id/anular`), no se deduce nada: tiene que llevar `@Permissions()`, y si no lo lleva la aplicación no arranca y lista esas rutas. Renombrar la ruta de un controlador cambia el nombre de sus permisos.
 - Catálogo de permisos generado al arrancar (`onApplicationBootstrap`): el Core recorre las rutas con el `DiscoveryService` de Nest, deduce todos los permisos (incluidos los de `@Permissions()`) y los sincroniza con la base con inserciones idempotentes (`ON CONFLICT DO NOTHING`), porque varias instancias pueden arrancar a la vez. Los que ya no existen en el código se marcan como obsoletos (`deprecated_at`) en lugar de borrarse.
 - Roles iniciales declarados por cada sistema en la configuración: al arrancar se crean los que no existen con sus permisos. Si un rol ya existe, no se le quitan los permisos que un administrador le haya agregado.
-- Caché de permisos por usuario, invalidada al cambiar los roles de un usuario o los permisos de un rol. En memoria la invalidación solo llega a la instancia que hizo el cambio; con varias instancias se usa CoreCacheModule.
+- Caché de permisos por usuario en CoreCacheModule, invalidada al cambiar los roles de un usuario o los permisos de un rol. Como vive en Redis, la invalidación llega a todas las instancias.
 - Las comprobaciones por registro (por ejemplo, editar solo lo propio) se hacen en el servicio con `AuthorizationService.authorize()` y políticas propias del sistema, sin cambiar estos decoradores.
 
 **Tablas**
@@ -400,15 +421,100 @@ Ocultar elementos en el frontend no es seguridad: el guard valida cada petición
 
 **Qué no incluye:** la autenticación (AuthModule) ni reglas de negocio específicas de un sistema, como límites por monto o aprobaciones.
 
-## 9. HealthModule
+## 10. JobsModule
+
+Ejecuta trabajos fuera de la petición HTTP: tareas pesadas, diferidas o programadas. Así la API responde rápido y los fallos se reintentan solos.
+
+**Contenido**
+
+- Colas con `@nestjs/bullmq` sobre Redis, con el prefijo del sistema (`APP_NAME`): registro de colas y procesadores.
+- Opciones por defecto que BullMQ no trae: reintentos (`attempts`, que por defecto es 1) con espera exponencial, y retención limitada de trabajos completados y fallidos (`removeOnComplete`, `removeOnFail`) para que Redis no crezca sin fin.
+- Trabajos idempotentes: un reintento puede ejecutar un trabajo dos veces, así que cada uno se encola con un `jobId` derivado del trabajo (por ejemplo `welcome-email:<userId>`).
+- Propagación del request ID y del usuario desde la petición original: el procesador ejecuta el trabajo dentro de `RequestContext.run()` y `AuthenticationContext.run()`.
+- Tareas programadas tipo cron con `@nestjs/schedule`, con zona horaria explícita.
+- Bloqueo distribuido con `@nestjs/locks` para que una tarea programada no se ejecute en cada instancia.
+- Indicador de salud de las colas.
+
+**Configuración que recibe**
+
+- Reintentos y retención por defecto; la conexión sale del namespace `redis`.
+- Zona horaria por defecto de las tareas programadas.
+
+**Qué no incluye:** la lógica de cada trabajo; los procesadores concretos los escribe cada sistema (reportes, importaciones, integraciones lentas, limpiezas periódicas).
+
+## 11. NotificationsModule
+
+Envía email con plantillas. El sistema pide "enviar la plantilla X a este destinatario" y el módulo resuelve el formato, la cola y el transporte.
+
+**Contenido**
+
+- `NotificationsService` con un método para enviar una plantilla a un destinatario.
+- Email con `MailModule` de `@nestjs/mail` y sus transportes (SMTP, Amazon SES, etc.).
+- Plantillas con el `FileTemplateEngine` de `@nestjs/mail` (sintaxis tipo Handlebars sin helpers): el Core trae las de verificación de email y recuperación de contraseña, y cada sistema puede reemplazarlas o agregar las suyas.
+- Todo envío pasa por una cola de JobsModule, con reintentos; nunca se envía dentro de la petición ni del listener de un evento.
+- Escucha de los eventos de UsersModule para enviar los emails de cuenta sin código adicional.
+- En desarrollo y pruebas envía a Mailpit, o solo registra el mensaje en el log.
+
+**Configuración que recibe**
+
+- Transporte de email y sus credenciales (obligatorias en producción).
+- Remitente por defecto.
+- Ruta de las plantillas del sistema.
+
+**Qué no incluye:** SMS, push, notificaciones en tiempo real dentro de la aplicación (WebSockets) ni la bandeja de notificaciones del usuario (ver "Módulos que quedan fuera por ahora").
+
+## 12. CoreStorageModule
+
+Guarda y sirve archivos con la misma interfaz, estén en disco local o en la nube. Cambiar de disco a S3 es un cambio de configuración, no de código.
+
+**Contenido**
+
+- `StorageModule` de `@nestjs/storage` y sus discos: local (por defecto), Amazon S3 y compatibles (MinIO, Cloudflare R2), entre otros.
+- Subida con `FileInterceptor` de `@nestjs/platform-express` y `uploadToDisk({ disk, contentTypes })`, que escribe el archivo en streaming y valida el tipo real por su contenido (415 si no está permitido) y el tamaño con `limits.fileSize` (413).
+- Nombres de archivo generados por el módulo (UUID) y organizados por carpetas; el nombre original se guarda como metadato.
+- URLs firmadas con vencimiento: `signedUrl()` para descargas y `signedUpload()` para subidas directas desde el navegador, con `contentType` y `contentLength` fijados en la firma. Una subida directa no pasa por la validación de contenido del servidor, así que el archivo se verifica al registrarlo.
+- Entidad de metadatos del archivo (`files`: nombre original, tipo, tamaño, clave, propietario), basada en `CoreEntity`.
+- Indicador de salud del almacenamiento.
+
+**Configuración que recibe**
+
+- Disco y credenciales.
+- Bucket o carpeta raíz.
+- Tipos permitidos y tamaño máximo por defecto.
+
+**Qué no incluye:** procesamiento de archivos (redimensionar imágenes, generar PDF); eso se hace en trabajos de JobsModule o en cada sistema.
+
+## 13. AuditModule
+
+Registra el historial completo de cambios: quién hizo qué, cuándo y sobre qué registro, con el estado anterior y el nuevo. Complementa los campos `createdBy` y `updatedBy` de la entidad base, que solo guardan el último cambio.
+
+**Contenido**
+
+- Tabla `audit_logs`: `id`, `user_id`, `action` (`create`, `update`, `delete`, `restore` o una acción de negocio), `entity`, `entity_id`, `old_values` y `new_values` (JSONB, solo los campos cambiados en `update`), `ip`, `request_id`, `created_at`.
+- Captura automática de cambios en las entidades marcadas con `@Auditable()`, escuchando el evento `database.changed` del repositorio base. No usa subscribers del ORM: un `UPDATE` sin `save()` no les entrega los valores anteriores.
+- `AuditService.record('facturas:anular', …)` para acciones de negocio que no son un simple cambio de datos; los eventos de inicio de sesión llegan desde `AuthenticationEvents`.
+- Exclusión de campos sensibles en los valores guardados (hash de contraseña, tokens), más los que configure el sistema.
+- Escritura en la misma transacción (por defecto) o asíncrona, según lo que exija el sistema.
+- Consulta paginada del historial por entidad, por registro y por usuario: `GET /audit-logs` con filtros, permiso `audit-logs:leer`.
+- Política de retención: tiempo de conservación y limpieza periódica con una tarea programada de JobsModule.
+
+**Configuración que recibe**
+
+- Modo de escritura (transaccional o asíncrona).
+- Campos excluidos.
+- Tiempo de retención (por defecto, sin límite).
+
+**Qué no incluye:** los logs técnicos de la aplicación (LoggerModule).
+
+## 14. HealthModule
 
 Expone endpoints que indican si la aplicación está viva y lista para recibir tráfico. Docker, Kubernetes y los balanceadores de carga los usan para reiniciar o retirar instancias.
 
 **Contenido**
 
 - `GET /health/live` (liveness): responde si el proceso está en pie. No consulta dependencias externas.
-- `GET /health/ready` (readiness): comprueba la base de datos con `TypeOrmHealthIndicator` y, si están presentes, Redis, las colas y el almacenamiento. Responde 503 si alguna falla.
-- Indicadores de los módulos opcionales: cada uno marca su indicador con un decorador y HealthModule los encuentra con el `DiscoveryService`, así los opcionales no importan HealthModule.
+- `GET /health/ready` (readiness): comprueba PostgreSQL (`TypeOrmHealthIndicator`), Redis, las colas y el almacenamiento. Responde 503 si alguno falla.
+- Indicadores de los demás módulos: cada uno marca el suyo con un decorador y HealthModule los encuentra con el `DiscoveryService`, así ningún módulo importa HealthModule.
 - `TerminusModule.forRoot({ gracefulShutdownTimeoutMs })`: al recibir `SIGTERM`, readiness responde 503 durante ese tiempo antes de cerrar, para que el balanceador deje de enviar tráfico.
 - Comprobaciones de memoria (heap) y disco con umbrales configurables, desactivadas por defecto y fuera de readiness: un umbral alcanzado en todas las instancias las retiraría a la vez.
 - Endpoints `@Public()` y `@SkipThrottle()`, sin envoltorio `{ data }` (responden el formato de `@nestjs/terminus`).
@@ -422,163 +528,16 @@ Expone endpoints que indican si la aplicación está viva y lista para recibir t
 
 **Qué no incluye:** métricas de rendimiento ni paneles de monitoreo (`@nestjs/observe`).
 
-# Módulos opcionales
-
-Cada opcional se activa con su clave en `CoreModule.forRoot()` (por ejemplo `cache: {}`); sin la clave, no entra al grafo de módulos. Qué opcionales usa un sistema se decide en el código, no en `.env`, porque Nest arma la lista de módulos antes de que exista `ConfigService`; las credenciales y conexiones de cada uno sí salen de su namespace. Un opcional que aprovecha otro (Notifications con Jobs, Settings con Cache) lo inyecta con `@Optional()` y funciona sin él.
-
-## 10. CoreCacheModule
-
-Guarda resultados costosos en Redis o en memoria para no recalcularlos en cada petición. Varios sistemas pueden compartir un mismo Redis sin pisarse gracias a los prefijos de clave.
-
-**Contenido**
-
-- `CacheModule` de `@nestjs/cache-manager`, con Redis (`@keyv/redis`) en producción y memoria en desarrollo o pruebas.
-- Servicio de caché con prefijo automático por sistema (por ejemplo `facturacion:users:123`).
-- Decorador para cachear respuestas de rutas `GET` con un tiempo de vida definido. No se usa en rutas cuya respuesta depende del usuario o de sus permisos, porque `CacheInterceptor` usa la URL como clave.
-- Invalidación por clave y por grupo. `cache-manager` solo borra por clave, así que la invalidación por grupo (por ejemplo, todas las claves `users:*`) es propia del Core: un número de versión por grupo dentro de la clave, que se incrementa para invalidar.
-- Indicador de salud de Redis.
-
-**Configuración que recibe**
-
-- Motor (`redis` o `memory`) y datos de conexión.
-- Prefijo del sistema.
-- Tiempo de vida por defecto.
-
-**Cuándo activarlo:** cuando hay consultas repetidas y costosas, o cuando el sistema corre en varias instancias y CoreAuthorizationModule y SettingsModule necesitan una caché compartida.
-
-**Qué no incluye:** colas de trabajo (JobsModule) ni los contadores del límite de peticiones (CoreHttpModule), aunque usen el mismo Redis.
-
-## 11. JobsModule
-
-Ejecuta trabajos fuera de la petición HTTP: tareas pesadas, diferidas o programadas. Así la API responde rápido y los fallos se reintentan solos.
-
-**Contenido**
-
-- Colas con `@nestjs/bullmq` sobre Redis: registro de colas y procesadores.
-- Opciones por defecto que BullMQ no trae: reintentos (`attempts`, que por defecto es 1) con espera exponencial, y retención limitada de trabajos completados y fallidos (`removeOnComplete`, `removeOnFail`) para que Redis no crezca sin fin.
-- Trabajos idempotentes: un reintento puede ejecutar un trabajo dos veces, así que cada uno se encola con un `jobId` derivado del trabajo (por ejemplo `welcome-email:<userId>`).
-- Propagación del request ID y del usuario desde la petición original: el procesador ejecuta el trabajo dentro de `RequestContext.run()` y `AuthenticationContext.run()`.
-- Tareas programadas tipo cron con `@nestjs/schedule`, con zona horaria explícita.
-- Bloqueo distribuido con `@nestjs/locks` para que una tarea programada no se ejecute en cada instancia.
-- Indicador de salud de las colas.
-
-**Configuración que recibe**
-
-- Conexión a Redis.
-- Reintentos y retención por defecto.
-- Zona horaria por defecto de las tareas programadas.
-
-**Cuándo activarlo:** envío de emails, generación de reportes o PDF, importaciones masivas, integraciones lentas, limpiezas periódicas.
-
-**Qué no incluye:** la lógica de cada trabajo; los procesadores concretos los escribe cada sistema.
-
-## 12. NotificationsModule
-
-Envía email, SMS y notificaciones push detrás de una sola interfaz. El sistema pide "enviar la plantilla X a este destinatario" y el módulo resuelve el canal, el proveedor y el formato.
-
-**Contenido**
-
-- Servicio de notificaciones con un método por canal y uno genérico por plantilla.
-- Email con `MailModule` de `@nestjs/mail` y sus transportes (SMTP, Amazon SES, etc.). SMS y push con proveedores intercambiables por token de inyección (`SMS_PROVIDER`, `PUSH_PROVIDER`).
-- Plantillas con el `FileTemplateEngine` de `@nestjs/mail` (sintaxis tipo Handlebars sin helpers): el Core trae las de verificación de email y recuperación de contraseña, y cada sistema puede reemplazarlas o agregar las suyas.
-- Envío en segundo plano a través de JobsModule, con reintentos; envío directo si JobsModule no está presente.
-- Escucha de los eventos de UsersModule para enviar los emails de cuenta sin código adicional. Los listeners de `@OnEvent()` se tragan sus errores por defecto: un envío directo que falla se registra como `error`, y por eso se recomienda JobsModule.
-- Modo de desarrollo que no envía nada real y solo registra el mensaje en el log, o lo envía a Mailpit.
-
-**Contrato que define**
-
-```ts
-export interface SmsProvider {
-  send(message: { to: string; body: string }): Promise<void>;
-}
-```
-
-**Configuración que recibe**
-
-- Transporte de email, proveedor de SMS y de push, con sus credenciales.
-- Remitente por defecto.
-- Ruta de las plantillas del sistema.
-- Si el envío es en segundo plano o directo.
-
-**Qué no incluye:** notificaciones en tiempo real dentro de la aplicación (WebSockets) ni la bandeja de notificaciones del usuario; si varios sistemas las necesitan, serían un módulo aparte.
-
-## 13. CoreStorageModule
-
-Guarda y sirve archivos con la misma interfaz, estén en disco local o en la nube. Cambiar de disco a S3 es un cambio de configuración, no de código.
-
-**Contenido**
-
-- `StorageModule` de `@nestjs/storage` y sus discos: local, Amazon S3 y compatibles (MinIO, Cloudflare R2), entre otros.
-- Subida con `FileInterceptor` de `@nestjs/platform-express` y `uploadToDisk({ disk, contentTypes })`, que escribe el archivo en streaming y valida el tipo real por su contenido (415 si no está permitido) y el tamaño con `limits.fileSize` (413).
-- Nombres de archivo generados por el módulo (UUID) y organizados por carpetas; el nombre original se guarda como metadato.
-- URLs firmadas con vencimiento: `signedUrl()` para descargas y `signedUpload()` para subidas directas desde el navegador, con `contentType` y `contentLength` fijados en la firma. Una subida directa no pasa por la validación de contenido del servidor, así que el archivo se verifica al registrarlo.
-- Entidad opcional de metadatos del archivo (`files`: nombre original, tipo, tamaño, clave, propietario), basada en `CoreEntity`.
-- Indicador de salud del almacenamiento.
-
-**Configuración que recibe**
-
-- Disco y credenciales.
-- Bucket o carpeta raíz.
-- Tipos permitidos y tamaño máximo por defecto.
-
-**Qué no incluye:** procesamiento de archivos (redimensionar imágenes, generar PDF); eso se hace en trabajos de JobsModule o en cada sistema.
-
-## 14. AuditModule
-
-Registra el historial completo de cambios: quién hizo qué, cuándo y sobre qué registro, con el estado anterior y el nuevo. Complementa los campos `createdBy` y `updatedBy` de la entidad base, que solo guardan el último cambio.
-
-**Contenido**
-
-- Tabla `audit_logs`: `id`, `user_id`, `action` (`create`, `update`, `delete`, `restore` o una acción de negocio), `entity`, `entity_id`, `old_values` y `new_values` (JSONB, solo los campos cambiados en `update`), `ip`, `request_id`, `created_at`.
-- Captura automática de cambios en las entidades marcadas con `@Auditable()`, escuchando el evento `database.changed` del repositorio base. No usa subscribers del ORM: un `UPDATE` sin `save()` no les entrega los valores anteriores.
-- `AuditService.record('facturas:anular', …)` para acciones de negocio que no son un simple cambio de datos; los eventos de inicio de sesión llegan desde `AuthenticationEvents`.
-- Exclusión de campos sensibles en los valores guardados (hash de contraseña, tokens), más los que configure el sistema.
-- Escritura en la misma transacción (por defecto) o asíncrona, según lo que exija el sistema.
-- Consulta paginada del historial por entidad, por registro y por usuario: `GET /audit-logs` con filtros, permiso `audit-logs:leer`.
-- Política de retención: tiempo de conservación y limpieza periódica con JobsModule; sin JobsModule no hay limpieza automática.
-
-**Configuración que recibe**
-
-- Modo de escritura (transaccional o asíncrona).
-- Campos excluidos.
-- Tiempo de retención.
-
-**Cuándo activarlo:** sistemas administrativos, contables, de salud o regulados, o cuando se necesita responder "quién cambió esto y cuándo".
-
-**Qué no incluye:** los logs técnicos de la aplicación (LoggerModule).
-
-## 15. SettingsModule
-
-Guarda en la base de datos los parámetros que se cambian sin volver a desplegar: datos de la empresa, límites, catálogos simples y feature flags. Se diferencia de CoreConfigModule en que estos valores los cambia un administrador desde la aplicación.
-
-**Contenido**
-
-- Tabla `settings`: entidad base, `key` (única), `value` (JSONB), `group`, `description`, `is_public`. El tipo de cada valor lo define su esquema Zod en el código, no una columna.
-- Servicio tipado para leer y escribir parámetros, con valores por defecto y esquema Zod declarados en el código.
-- Declaración de parámetros por sistema: cada sistema registra los suyos y el Core los crea al arrancar si no existen, sin pisar los valores ya cambiados.
-- Caché de lectura (en memoria o con CoreCacheModule) e invalidación al modificar un valor; con varias instancias, CoreCacheModule.
-- Feature flags simples: activar o desactivar funciones sin desplegar.
-- Endpoints: `GET /settings` y `PATCH /settings/:key` (permisos `settings:leer` y `settings:editar`), y `GET /settings/public` (público) con los parámetros marcados como públicos, para el frontend.
-- Los cambios quedan en el historial de AuditModule, si está presente, porque la entidad es `@Auditable()`.
-
-**Configuración que recibe**
-
-- Catálogo de parámetros del sistema con sus valores por defecto.
-- Tiempo de caché.
-- Si se exponen los endpoints de administración.
-
-**Cuándo activarlo:** sistemas administrativos donde el cliente necesita ajustar datos o comportamiento sin depender del equipo de desarrollo.
-
-**Qué no incluye:** secretos ni datos de conexión (CoreConfigModule), ni catálogos de negocio grandes con su propia lógica, que merecen su propio módulo en el sistema.
-
 # Organización del proyecto
 
 ## Módulos que quedan fuera por ahora
 
-| Módulo           | Por qué queda fuera                                                          | Cuándo agregarlo                                                                                                                                                             |
-| ---------------- | ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| EventsModule     | Los eventos internos ya los resuelve `@nestjs/event-emitter` sin envoltorio. | Cuando los sistemas se comuniquen por un broker (RabbitMQ, Kafka) o se necesite el patrón outbox (`@nestjs/outbox`).                                                         |
-| HttpClientModule | `@nestjs/axios` ya existe; el envoltorio solo aporta estandarización.        | Cuando varios sistemas consuman APIs externas (pagos, facturación electrónica) y convenga unificar timeouts, reintentos (`@nestjs/resilience`) y propagación del request ID. |
+| Módulo                     | Por qué queda fuera                                                                                                        | Cuándo agregarlo                                                                                                                                                             |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SettingsModule             | No todos los sistemas necesitan parámetros editables desde la aplicación, y un almacén genérico tiende a acumular de todo. | Cuando dos sistemas necesiten parámetros o feature flags que un administrador cambie sin desplegar, de la misma forma.                                                       |
+| SMS y push (Notifications) | Ningún sistema los necesita hoy.                                                                                           | Cuando dos sistemas los pidan: se agregan a NotificationsModule como proveedores intercambiables por token (`SMS_PROVIDER`, `PUSH_PROVIDER`).                                |
+| EventsModule               | Los eventos internos ya los resuelve `@nestjs/event-emitter` sin envoltorio.                                               | Cuando los sistemas se comuniquen por un broker (RabbitMQ, Kafka) o se necesite el patrón outbox (`@nestjs/outbox`).                                                         |
+| HttpClientModule           | `@nestjs/axios` ya existe; el envoltorio solo aporta estandarización.                                                      | Cuando varios sistemas consuman APIs externas (pagos, facturación electrónica) y convenga unificar timeouts, reintentos (`@nestjs/resilience`) y propagación del request ID. |
 
 ## Estructura de carpetas
 
@@ -586,7 +545,7 @@ Guarda en la base de datos los parámetros que se cambian sin volver a desplegar
 src/
   core/
     core.module.ts      # CoreModule: el único módulo del Core que importa el sistema
-    core.options.ts     # CoreOptions: opciones de los esenciales y claves de los opcionales
+    core.options.ts     # CoreOptions: las decisiones de código de cada sistema
     observe.ts          # createObserveModule(), compartido por CoreModule y main.ts
     shared/             # carpeta sin módulo: código puro
       dto/
@@ -594,25 +553,24 @@ src/
       contracts/
       types/
       utils/
-    config/             # CoreConfigModule
-    request-context/    # RequestContextModule
-    http/               # CoreHttpModule
+    config/             # 1. CoreConfigModule
+    request-context/    # 2. RequestContextModule
+    http/               # 3. CoreHttpModule
       filters/
       interceptors/
       configure-app.ts
-    logger/
-    database/
+    logger/             # 4. LoggerModule
+    database/           # 5. DatabaseModule
       migrations/       # migraciones de las tablas del Core
-    users/
-    auth/
-    authorization/      # CoreAuthorizationModule
-    health/
-    cache/              # CoreCacheModule (opcional)
-    jobs/               # opcional
-    notifications/      # opcional
-    storage/            # CoreStorageModule (opcional)
-    audit/              # opcional
-    settings/           # opcional
+    cache/              # 6. CoreCacheModule
+    users/              # 7. UsersModule
+    auth/               # 8. AuthModule
+    authorization/      # 9. CoreAuthorizationModule
+    jobs/               # 10. JobsModule
+    notifications/      # 11. NotificationsModule
+    storage/            # 12. CoreStorageModule
+    audit/              # 13. AuditModule
+    health/             # 14. HealthModule
   database/
     data-source.ts      # DataSource para el CLI de TypeORM
     migrations/         # migraciones del sistema
@@ -625,7 +583,7 @@ src/
   app.module.ts         # CoreModule + módulos de negocio
   main.ts
 test/                   # pruebas e2e
-docker-compose.yml      # PostgreSQL y Redis para desarrollo y e2e
+docker-compose.yml      # PostgreSQL, Redis y Mailpit para desarrollo y e2e
 .env.example
 ```
 
@@ -642,9 +600,6 @@ El `AppModule` de cada sistema tiene dos partes: el Core configurado con `CoreMo
       logger: { redact: ['rut'] },
       users: { loginField: 'email' },
       authorization: { roles: ROLES_INICIALES },
-      // Opcionales: presentes = activos
-      cache: {},
-      jobs: {},
     }),
     ClientesModule,
     FacturasModule,
@@ -653,11 +608,7 @@ El `AppModule` de cada sistema tiene dos partes: el Core configurado con `CoreMo
 export class AppModule {}
 ```
 
-`CoreModule` registra los módulos en un orden fijo que ningún sistema puede alterar:
-
-1. `ObserveModule`, primero para registrar todo lo demás y antes que `BullModule`, para reportar los trabajos que siguen corriendo al apagar.
-2. Los esenciales: CoreConfig, RequestContext, CoreHttp, Logger, Database, `EventEmitterModule`, Users, Auth, CoreAuthorization y Health. Cada uno usa lo que registran los anteriores.
-3. Los opcionales cuya clave está presente.
+`CoreModule` registra primero `ObserveModule`, para que registre todo lo demás (y antes que `BullModule`, para reportar los trabajos que siguen corriendo al apagar), después `EventEmitterModule`, y luego los 14 módulos en el orden de la tabla "Resumen de módulos". Ningún sistema puede alterar ese orden.
 
 El orden de importación fija el de los guards globales: límite de peticiones (CoreHttp), autenticación (Auth) y autorización (CoreAuthorization). `@nestjs/authorization` se niega a arrancar si su guard queda antes que el de autenticación. El límite va primero a propósito, para contar también los intentos fallidos; por eso cuenta por IP y por cuenta, no por usuario autenticado.
 
@@ -672,26 +623,28 @@ export class CoreModule {
         ObserveModule.forRootAsync(
           /* enabled solo en producción; http.ignore: rutas de salud */
         ),
+        EventEmitterModule.forRoot(),
         CoreConfigModule.forRoot({ load: options.config }),
         RequestContextModule.forRoot(),
         CoreHttpModule.forRoot(options.http),
         LoggerModule.forRoot(options.logger),
         DatabaseModule.forRoot(),
-        EventEmitterModule.forRoot(),
+        CoreCacheModule.forRoot(options.cache),
         UsersModule.forRoot(options.users),
         AuthModule.forRoot(options.auth),
         CoreAuthorizationModule.forRoot(options.authorization),
+        JobsModule.forRoot(options.jobs),
+        NotificationsModule.forRoot(options.notifications),
+        CoreStorageModule.forRoot(options.storage),
+        AuditModule.forRoot(options.audit),
         HealthModule.forRoot(options.health),
-        ...(options.cache ? [CoreCacheModule.forRoot(options.cache)] : []),
-        ...(options.jobs ? [JobsModule.forRoot(options.jobs)] : []),
-        // notifications, storage, audit y settings igual
       ],
     };
   }
 }
 ```
 
-Cada módulo lee por defecto su namespace de configuración; las opciones de `CoreModule.forRoot()` son solo las decisiones de código del sistema (roles, campo de login, campos a ocultar, qué opcionales usa).
+Cada módulo lee por defecto su namespace de configuración; las opciones de `CoreModule.forRoot()` son solo las decisiones de código del sistema (roles, campo de login, campos a ocultar, entidades auditadas) y todas tienen valores por defecto.
 
 Y en `main.ts`, la configuración que no son providers:
 
@@ -709,14 +662,14 @@ Observe no envía nada hasta vincular el proyecto con `npx @nestjs/observe link`
 ## Pruebas
 
 - Unitarias junto al código (`*.spec.ts`) con Vitest; los mocks son `vi.fn()`.
-- E2E en `test/` contra la aplicación completa, creada con `Test.createTestingModule({ imports: [AppModule] })` y `configureApp(app)`, y un PostgreSQL real levantado con `docker-compose.yml`. Vitest ejecuta los archivos en paralelo, así que cada archivo usa su propio esquema con las migraciones aplicadas.
+- E2E en `test/` contra la aplicación completa, creada con `Test.createTestingModule({ imports: [AppModule] })` y `configureApp(app)`, con PostgreSQL, Redis y Mailpit reales levantados con `docker-compose.yml`. Vitest ejecuta los archivos en paralelo, así que cada archivo usa su propio esquema de base de datos con las migraciones aplicadas y su propio prefijo en Redis.
 - Ayudas comunes: `PasswordHasher` reemplazado por `new PasswordHasher({ logN: 10 })`, usuarios autenticados con `TokenService.issue()` sin pasar por el login, `ThrottlerGuard` reemplazable con `overrideProvider` y `ObserveModule` con `enabled: false`. Una prueba por sistema inicia sesión por la ruta real, para detectar un orden de guards incorrecto.
 - Cada módulo se entrega con las pruebas de su comportamiento: unitarias para la lógica y e2e para sus endpoints y su integración con los guards globales.
 - `npm test`, `npm run test:e2e` y `npm run lint` en verde antes de dar un módulo por terminado.
 
 ## Desarrollo y versionado
 
-- Los módulos se desarrollan en el orden de dependencias: `shared/`, CoreConfig, RequestContext, CoreHttp, Logger, Database, Users, Auth, CoreAuthorization, Health y después los opcionales. `CoreModule` se crea con el primer módulo y suma cada uno al terminarlo.
+- Los módulos se desarrollan en el orden de la tabla "Resumen de módulos", después de `shared/`. `CoreModule` se crea con el primer módulo y suma cada uno al terminarlo, en ese mismo orden.
 - Antes de implementar un módulo, su sección de este documento debe estar completa (contenido, tablas, endpoints, configuración). Lo que falte se resuelve y se escribe aquí antes de programar.
 - El proyecto base sigue versionado semántico con etiquetas de git y un `CHANGELOG.md` que explica qué cambia en cada versión y cómo llevarlo a un sistema existente.
 - Cada sistema nuevo se crea a partir de la última versión del Core y puede traer mejoras posteriores desde su repositorio.
